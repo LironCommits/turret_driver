@@ -4,6 +4,7 @@
 #include <linux/miscdevice.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
+#include <linux/debugfs.h>
 
 static const char msg[] = "hello from kernel\n";
 
@@ -63,7 +64,8 @@ static ssize_t hello_write(struct file *f, const char __user *buf,
 
 #include "turret.h"
 
-static int cur_angle;
+static u32 cur_angle;
+static struct dentry *dbg_dir;
 
 static long turret_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 {
@@ -77,7 +79,7 @@ static long turret_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
         if (angle < 0 || angle > 180)
             return -EINVAL;
         cur_angle = angle;
-        pr_info("turret: angle set to %d\n", cur_angle);
+        pr_info("turret: angle set to %u\n", cur_angle);
         return 0;
     case TURRET_GET_ANGLE:
         /* copy the current angle to user space; bad address -> -EFAULT */
@@ -114,12 +116,15 @@ static int __init chardev_init(void)
         pr_err("chardev: misc_register failed: %d\n", ret);
         return ret;
     }
+    dbg_dir = debugfs_create_dir("turret", NULL);
+    debugfs_create_u32("angle", 0444, dbg_dir, &cur_angle);
     pr_info("chardev: registered /dev/hello\n");
     return 0;
 }
 
 static void __exit chardev_exit(void)
 {
+    debugfs_remove_recursive(dbg_dir);
     misc_deregister(&hello_dev);
 }
 
