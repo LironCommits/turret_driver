@@ -1,0 +1,129 @@
+#include <linux/module.h>
+#include <linux/init.h>
+#include <linux/fs.h>
+#include <linux/miscdevice.h>
+#include <linux/slab.h>
+#include <linux/uaccess.h>
+
+static const char msg[] = "hello from kernel\n";
+
+struct hello_ctx {
+    char kbuf[64];
+};
+
+static int hello_open(struct inode *i, struct file *f)
+{
+    struct hello_ctx *ctx;
+
+    ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
+    if (!ctx)
+        return -ENOMEM;
+
+    f->private_data = ctx;
+    return 0;
+}
+
+static int hello_release(struct inode *i, struct file *f)
+{
+    kfree(f->private_data);
+    return 0;
+}
+
+static ssize_t hello_read(struct file *f, char __user *buf,
+                          size_t len, loff_t *off)
+{
+    size_t msg_len = sizeof(msg) - 1;
+    size_t n;
+
+    if (*off >= msg_len)
+        return 0;
+
+    n = min(len, msg_len - *off);
+
+    if (copy_to_user(buf, msg + *off, n))
+        return -EFAULT;
+
+    *off += n;
+    return n;
+}
+
+static ssize_t hello_write(struct file *f, const char __user *buf,
+                           size_t len, loff_t *off)
+{
+    struct hello_ctx *ctx = f->private_data;
+    size_t n = min(len, sizeof(ctx->kbuf) - 1);
+
+    if (copy_from_user(ctx->kbuf, buf, n))
+        return -EFAULT;
+
+    ctx->kbuf[n] = '\0';
+    pr_info("chardev: got '%s'\n", ctx->kbuf);
+    return n;
+}
+
+#include "turret.h"
+
+static int cur_angle;
+
+static long turret_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
+{
+    int angle;
+
+    switch (cmd) {
+    case TURRET_SET_ANGLE:
+        /* copy the new angle from user space; bad address -> -EFAULT */
+        if (copy_from_user(&angle, (int __user *)arg, sizeof(angle)))
+            return -EFAULT;
+        if (angle < 0 || angle > 180)
+            return -EINVAL;
+        cur_angle = angle;
+        pr_info("turret: angle set to %d\n", cur_angle);
+        return 0;
+    case TURRET_GET_ANGLE:
+        /* copy the current angle to user space; bad address -> -EFAULT */
+        if (copy_to_user((int __user *)arg, &cur_angle, sizeof(cur_angle)))
+            return -EFAULT;
+        return 0;
+    default:
+        /* unknown command */
+        return -ENOTTY;
+    }
+}
+
+static const struct file_operations hello_fops = {
+    .owner   = THIS_MODULE,
+    .open    = hello_open,
+    .release = hello_release,
+    .unlocked_ioctl = turret_ioctl,
+    .read    = hello_read,
+    .write   = hello_write,
+};
+
+static struct miscdevice hello_dev = {
+    .minor = MISC_DYNAMIC_MINOR,
+    .name  = "hello",
+    .fops  = &hello_fops,
+};
+
+static int __init chardev_init(void)
+{
+    int ret;
+
+    ret = misc_register(&hello_dev);
+    if (ret) {
+        pr_err("chardev: misc_register failed: %d\n", ret);
+        return ret;
+    }
+    pr_info("chardev: registered /dev/hello\n");
+    return 0;
+}
+
+static void __exit chardev_exit(void)
+{
+    misc_deregister(&hello_dev);
+}
+
+module_init(chardev_init);
+module_exit(chardev_exit);
+MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("my first char device");
