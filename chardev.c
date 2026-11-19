@@ -67,6 +67,30 @@ static ssize_t hello_write(struct file *f, const char __user *buf,
 static u32 cur_angle;
 static struct dentry *dbg_dir;
 
+static ssize_t angle_show(struct device *dev, struct device_attribute *attr,
+                          char *buf)
+{
+    return sysfs_emit(buf, "%u\n", cur_angle);
+}
+
+static ssize_t angle_store(struct device *dev, struct device_attribute *attr,
+                           const char *buf, size_t count)
+{
+    unsigned int v;
+    int ret;
+
+    ret = kstrtouint(buf, 10, &v);
+    if (ret)
+        return ret;
+    if (v > 180)
+        return -EINVAL;
+    cur_angle = v;
+    pr_info("turret: angle set via sysfs to %u\n", cur_angle);
+    return count;
+}
+
+static DEVICE_ATTR_RW(angle);
+
 static long turret_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 {
     int angle;
@@ -118,12 +142,19 @@ static int __init chardev_init(void)
     }
     dbg_dir = debugfs_create_dir("turret", NULL);
     debugfs_create_u32("angle", 0444, dbg_dir, &cur_angle);
+    ret = device_create_file(hello_dev.this_device, &dev_attr_angle);
+    if (ret) {
+        debugfs_remove_recursive(dbg_dir);
+        misc_deregister(&hello_dev);
+        return ret;
+    }
     pr_info("chardev: registered /dev/hello\n");
     return 0;
 }
 
 static void __exit chardev_exit(void)
 {
+    device_remove_file(hello_dev.this_device, &dev_attr_angle);
     debugfs_remove_recursive(dbg_dir);
     misc_deregister(&hello_dev);
 }
