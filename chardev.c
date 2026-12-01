@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/fs.h>
@@ -10,57 +11,57 @@
 static const char msg[] = "hello from kernel\n";
 
 struct hello_ctx {
-    char kbuf[64];
+	char kbuf[64];
 };
 
 static int hello_open(struct inode *i, struct file *f)
 {
-    struct hello_ctx *ctx;
+	struct hello_ctx *ctx;
 
-    ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
-    if (!ctx)
-        return -ENOMEM;
+	ctx = kzalloc_obj(*ctx);
+	if (!ctx)
+		return -ENOMEM;
 
-    f->private_data = ctx;
-    return 0;
+	f->private_data = ctx;
+	return 0;
 }
 
 static int hello_release(struct inode *i, struct file *f)
 {
-    kfree(f->private_data);
-    return 0;
+	kfree(f->private_data);
+	return 0;
 }
 
 static ssize_t hello_read(struct file *f, char __user *buf,
-                          size_t len, loff_t *off)
+						  size_t len, loff_t *off)
 {
-    size_t msg_len = sizeof(msg) - 1;
-    size_t n;
+	size_t msg_len = sizeof(msg) - 1;
+	size_t n;
 
-    if (*off >= msg_len)
-        return 0;
+	if (*off >= msg_len)
+		return 0;
 
-    n = min(len, msg_len - *off);
+	n = min(len, msg_len - *off);
 
-    if (copy_to_user(buf, msg + *off, n))
-        return -EFAULT;
+	if (copy_to_user(buf, msg + *off, n))
+		return -EFAULT;
 
-    *off += n;
-    return n;
+	*off += n;
+	return n;
 }
 
 static ssize_t hello_write(struct file *f, const char __user *buf,
-                           size_t len, loff_t *off)
+						   size_t len, loff_t *off)
 {
-    struct hello_ctx *ctx = f->private_data;
-    size_t n = min(len, sizeof(ctx->kbuf) - 1);
+	struct hello_ctx *ctx = f->private_data;
+	size_t n = min(len, sizeof(ctx->kbuf) - 1);
 
-    if (copy_from_user(ctx->kbuf, buf, n))
-        return -EFAULT;
+	if (copy_from_user(ctx->kbuf, buf, n))
+		return -EFAULT;
 
-    ctx->kbuf[n] = '\0';
-    pr_info("chardev: got '%s'\n", ctx->kbuf);
-    return n;
+	ctx->kbuf[n] = '\0';
+	pr_info("chardev: got '%s'\n", ctx->kbuf);
+	return n;
 }
 
 #include "turret.h"
@@ -74,33 +75,33 @@ static DECLARE_KFIFO_PTR(cmd_fifo, int);
 static unsigned int total_written, total_read, rejected;
 
 static ssize_t angle_show(struct device *dev, struct device_attribute *attr,
-                          char *buf)
+						  char *buf)
 {
-    return sysfs_emit(buf, "%u\n", cur_angle);
+	return sysfs_emit(buf, "%u\n", cur_angle);
 }
 
 static ssize_t total_written_show(struct device *dev,
-                                  struct device_attribute *attr, char *buf)
+								  struct device_attribute *attr, char *buf)
 {
-    return sysfs_emit(buf, "%u\n", total_written);
+	return sysfs_emit(buf, "%u\n", total_written);
 }
 
 static ssize_t total_read_show(struct device *dev,
-                               struct device_attribute *attr, char *buf)
+							   struct device_attribute *attr, char *buf)
 {
-    return sysfs_emit(buf, "%u\n", total_read);
+	return sysfs_emit(buf, "%u\n", total_read);
 }
 
 static ssize_t rejected_show(struct device *dev,
-                             struct device_attribute *attr, char *buf)
+							 struct device_attribute *attr, char *buf)
 {
-    return sysfs_emit(buf, "%u\n", rejected);
+	return sysfs_emit(buf, "%u\n", rejected);
 }
 
 static ssize_t count_show(struct device *dev,
-                          struct device_attribute *attr, char *buf)
+						  struct device_attribute *attr, char *buf)
 {
-    return sysfs_emit(buf, "%u\n", kfifo_len(&cmd_fifo));
+	return sysfs_emit(buf, "%u\n", kfifo_len(&cmd_fifo));
 }
 
 static DEVICE_ATTR_RO(total_written);
@@ -109,153 +110,153 @@ static DEVICE_ATTR_RO(rejected);
 static DEVICE_ATTR_RO(count);
 
 static struct attribute *stats_attrs[] = {
-    &dev_attr_count.attr,
-    &dev_attr_total_written.attr,
-    &dev_attr_total_read.attr,
-    &dev_attr_rejected.attr,
-    NULL,
+	&dev_attr_count.attr,
+	&dev_attr_total_written.attr,
+	&dev_attr_total_read.attr,
+	&dev_attr_rejected.attr,
+	NULL,
 };
 
 static const struct attribute_group stats_group = {
-    .attrs = stats_attrs,
+	.attrs = stats_attrs,
 };
 
 static ssize_t angle_store(struct device *dev, struct device_attribute *attr,
-                           const char *buf, size_t count)
+						   const char *buf, size_t count)
 {
-    unsigned int v;
-    int ret;
+	unsigned int v;
+	int ret;
 
-    ret = kstrtouint(buf, 10, &v);
-    if (ret)
-        return ret;
-    if (v > 180)
-        return -EINVAL;
-    cur_angle = v;
-    pr_info("turret: angle set via sysfs to %u\n", cur_angle);
-    return count;
+	ret = kstrtouint(buf, 10, &v);
+	if (ret)
+		return ret;
+	if (v > 180)
+		return -EINVAL;
+	cur_angle = v;
+	pr_info("turret: angle set via sysfs to %u\n", cur_angle);
+	return count;
 }
 
 static DEVICE_ATTR_RW(angle);
 
 static long turret_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 {
-    int angle;
-    int count;
+	int angle;
+	int count;
 
-    switch (cmd) {
-    case TURRET_SET_ANGLE:
-        /* copy the new angle from user space; bad address -> -EFAULT */
-        if (copy_from_user(&angle, (int __user *)arg, sizeof(angle)))
-            return -EFAULT;
-        if (angle < 0 || angle > 180)
-            return -EINVAL;
-        cur_angle = angle;
-        pr_info("turret: angle set to %u\n", cur_angle);
-        return 0;
-    case TURRET_GET_ANGLE:
-        /* copy the current angle to user space; bad address -> -EFAULT */
-        if (copy_to_user((int __user *)arg, &cur_angle, sizeof(cur_angle)))
-            return -EFAULT;
-        return 0;
-    case TURRET_QUEUE_ANGLE:
-        /* 1. copy the angle from user space; bad address -> -EFAULT */
-        if (copy_from_user(&angle, (int __user *)arg, sizeof(angle)))
-            return -EFAULT;
-        /* 2. validate BEFORE touching the queue */
-        if (angle < 0 || angle > 180)
-            return -EINVAL;
-        /* 3. queue it; full -> try again later */
-        if (!kfifo_put(&cmd_fifo, angle)) {
-            rejected++;
-            return -EAGAIN;
-        }
-        total_written++;
-        return 0;
-    case TURRET_NEXT_ANGLE:
-        /* take the next angle; empty queue -> try again later */
-        if (!kfifo_get(&cmd_fifo, &angle))
-            return -EAGAIN;
-        total_read++;
-        cur_angle = angle;
-        if (copy_to_user((int __user *)arg, &angle, sizeof(angle)))
-            return -EFAULT;
-        return 0;
-    case TURRET_COUNT:
-        count = kfifo_len(&cmd_fifo);
-        if (copy_to_user((int __user *)arg, &count, sizeof(count)))
-            return -EFAULT;
-        return 0;
-    case TURRET_CLEAR:
-        kfifo_reset(&cmd_fifo);
-        return 0;
-    default:
-        /* unknown command */
-        return -ENOTTY;
-    }
+	switch (cmd) {
+	case TURRET_SET_ANGLE:
+		/* copy the new angle from user space; bad address -> -EFAULT */
+		if (copy_from_user(&angle, (int __user *)arg, sizeof(angle)))
+			return -EFAULT;
+		if (angle < 0 || angle > 180)
+			return -EINVAL;
+		cur_angle = angle;
+		pr_info("turret: angle set to %u\n", cur_angle);
+		return 0;
+	case TURRET_GET_ANGLE:
+		/* copy the current angle to user space; bad address -> -EFAULT */
+		if (copy_to_user((int __user *)arg, &cur_angle, sizeof(cur_angle)))
+			return -EFAULT;
+		return 0;
+	case TURRET_QUEUE_ANGLE:
+		/* 1. copy the angle from user space; bad address -> -EFAULT */
+		if (copy_from_user(&angle, (int __user *)arg, sizeof(angle)))
+			return -EFAULT;
+		/* 2. validate BEFORE touching the queue */
+		if (angle < 0 || angle > 180)
+			return -EINVAL;
+		/* 3. queue it; full -> try again later */
+		if (!kfifo_put(&cmd_fifo, angle)) {
+			rejected++;
+			return -EAGAIN;
+		}
+		total_written++;
+		return 0;
+	case TURRET_NEXT_ANGLE:
+		/* take the next angle; empty queue -> try again later */
+		if (!kfifo_get(&cmd_fifo, &angle))
+			return -EAGAIN;
+		total_read++;
+		cur_angle = angle;
+		if (copy_to_user((int __user *)arg, &angle, sizeof(angle)))
+			return -EFAULT;
+		return 0;
+	case TURRET_COUNT:
+		count = kfifo_len(&cmd_fifo);
+		if (copy_to_user((int __user *)arg, &count, sizeof(count)))
+			return -EFAULT;
+		return 0;
+	case TURRET_CLEAR:
+		kfifo_reset(&cmd_fifo);
+		return 0;
+	default:
+		/* unknown command */
+		return -ENOTTY;
+	}
 }
 
 static const struct file_operations hello_fops = {
-    .owner   = THIS_MODULE,
-    .open    = hello_open,
-    .release = hello_release,
-    .unlocked_ioctl = turret_ioctl,
-    .read    = hello_read,
-    .write   = hello_write,
+	.owner   = THIS_MODULE,
+	.open    = hello_open,
+	.release = hello_release,
+	.unlocked_ioctl = turret_ioctl,
+	.read    = hello_read,
+	.write   = hello_write,
 };
 
 static struct miscdevice hello_dev = {
-    .minor = MISC_DYNAMIC_MINOR,
-    .name  = "hello",
-    .fops  = &hello_fops,
+	.minor = MISC_DYNAMIC_MINOR,
+	.name  = "hello",
+	.fops  = &hello_fops,
 };
 
 static int __init chardev_init(void)
 {
-    int ret;
+	int ret;
 
-    if (queue_size < 1 || queue_size > 1024)
-        return -EINVAL;
+	if (queue_size < 1 || queue_size > 1024)
+		return -EINVAL;
 
-    ret = kfifo_alloc(&cmd_fifo, queue_size, GFP_KERNEL);
-    if (ret)
-        return ret;
+	ret = kfifo_alloc(&cmd_fifo, queue_size, GFP_KERNEL);
+	if (ret)
+		return ret;
 
-    ret = misc_register(&hello_dev);
-    if (ret)
-        goto err_fifo;
+	ret = misc_register(&hello_dev);
+	if (ret)
+		goto err_fifo;
 
-    dbg_dir = debugfs_create_dir("turret", NULL);
-    debugfs_create_u32("angle", 0444, dbg_dir, &cur_angle);
+	dbg_dir = debugfs_create_dir("turret", NULL);
+	debugfs_create_u32("angle", 0444, dbg_dir, &cur_angle);
 
-    ret = device_create_file(hello_dev.this_device, &dev_attr_angle);
-    if (ret)
-        goto err_misc;
+	ret = device_create_file(hello_dev.this_device, &dev_attr_angle);
+	if (ret)
+		goto err_misc;
 
-    ret = sysfs_create_group(&hello_dev.this_device->kobj, &stats_group);
-    if (ret)
-        goto err_angle;
+	ret = sysfs_create_group(&hello_dev.this_device->kobj, &stats_group);
+	if (ret)
+		goto err_angle;
 
-    pr_info("chardev: registered /dev/hello\n");
-    return 0;
+	pr_info("chardev: registered /dev/hello\n");
+	return 0;
 
 err_angle:
-    device_remove_file(hello_dev.this_device, &dev_attr_angle);
+	device_remove_file(hello_dev.this_device, &dev_attr_angle);
 err_misc:
-    debugfs_remove_recursive(dbg_dir);
-    misc_deregister(&hello_dev);
+	debugfs_remove_recursive(dbg_dir);
+	misc_deregister(&hello_dev);
 err_fifo:
-    kfifo_free(&cmd_fifo);
-    return ret;
+	kfifo_free(&cmd_fifo);
+	return ret;
 }
 
 static void __exit chardev_exit(void)
 {
-    sysfs_remove_group(&hello_dev.this_device->kobj, &stats_group);
-    device_remove_file(hello_dev.this_device, &dev_attr_angle);
-    debugfs_remove_recursive(dbg_dir);
-    misc_deregister(&hello_dev);
-    kfifo_free(&cmd_fifo);
+	sysfs_remove_group(&hello_dev.this_device->kobj, &stats_group);
+	device_remove_file(hello_dev.this_device, &dev_attr_angle);
+	debugfs_remove_recursive(dbg_dir);
+	misc_deregister(&hello_dev);
+	kfifo_free(&cmd_fifo);
 }
 
 module_init(chardev_init);
