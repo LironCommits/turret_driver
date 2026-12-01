@@ -5,6 +5,7 @@
 #include <linux/slab.h>
 #include <linux/uaccess.h>
 #include <linux/debugfs.h>
+#include <linux/kfifo.h>
 
 static const char msg[] = "hello from kernel\n";
 
@@ -66,6 +67,7 @@ static ssize_t hello_write(struct file *f, const char __user *buf,
 
 static u32 cur_angle;
 static struct dentry *dbg_dir;
+static DEFINE_KFIFO(cmd_fifo, int, 8);
 
 static ssize_t angle_show(struct device *dev, struct device_attribute *attr,
                           char *buf)
@@ -108,6 +110,25 @@ static long turret_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
     case TURRET_GET_ANGLE:
         /* copy the current angle to user space; bad address -> -EFAULT */
         if (copy_to_user((int __user *)arg, &cur_angle, sizeof(cur_angle)))
+            return -EFAULT;
+        return 0;
+    case TURRET_QUEUE_ANGLE:
+        /* 1. copy the angle from user space; bad address -> -EFAULT */
+        if (copy_from_user(&angle, (int __user *)arg, sizeof(angle)))
+            return -EFAULT;
+        /* 2. validate BEFORE touching the queue */
+        if (angle < 0 || angle > 180)
+            return -EINVAL;
+        /* 3. queue it; full -> try again later */
+        if (!kfifo_put(&cmd_fifo, angle))
+            return -EAGAIN;
+        return 0;
+    case TURRET_NEXT_ANGLE:
+        /* take the next angle; empty queue -> try again later */
+        if (!kfifo_get(&cmd_fifo, &angle))
+            return -EAGAIN;
+        cur_angle = angle;
+        if (copy_to_user((int __user *)arg, &angle, sizeof(angle)))
             return -EFAULT;
         return 0;
     default:
