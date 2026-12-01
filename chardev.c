@@ -4,6 +4,7 @@
 #include <linux/fs.h>
 #include <linux/miscdevice.h>
 #include <linux/slab.h>
+#include <linux/mutex.h>
 #include <linux/uaccess.h>
 #include <linux/debugfs.h>
 #include <linux/kfifo.h>
@@ -11,6 +12,8 @@
 static const char msg[] = "hello from kernel\n";
 
 static unsigned int allocs, frees;
+
+static DEFINE_MUTEX(turret_lock);
 
 struct hello_ctx {
 	char kbuf[64];
@@ -143,7 +146,7 @@ static ssize_t angle_store(struct device *dev, struct device_attribute *attr,
 
 static DEVICE_ATTR_RW(angle);
 
-static long turret_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
+static long turret_ioctl_locked(struct file *f, unsigned int cmd, unsigned long arg)
 {
 	int angle;
 	int count;
@@ -198,6 +201,16 @@ static long turret_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 		/* unknown command */
 		return -ENOTTY;
 	}
+}
+
+static long turret_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
+{
+	long ret;
+
+	mutex_lock(&turret_lock);
+	ret = turret_ioctl_locked(f, cmd, arg);
+	mutex_unlock(&turret_lock);
+	return ret;
 }
 
 static const struct file_operations hello_fops = {
