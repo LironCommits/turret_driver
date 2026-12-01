@@ -10,6 +10,8 @@
 
 static const char msg[] = "hello from kernel\n";
 
+static unsigned int allocs, frees;
+
 struct hello_ctx {
 	char kbuf[64];
 };
@@ -22,12 +24,14 @@ static int hello_open(struct inode *i, struct file *f)
 	if (!ctx)
 		return -ENOMEM;
 
+	allocs++;
 	f->private_data = ctx;
 	return 0;
 }
 
 static int hello_release(struct inode *i, struct file *f)
 {
+	frees++;
 	kfree(f->private_data);
 	return 0;
 }
@@ -222,6 +226,7 @@ static int __init chardev_init(void)
 	if (ret)
 		return ret;
 
+	allocs++;
 	ret = misc_register(&hello_dev);
 	if (ret)
 		goto err_fifo;
@@ -257,6 +262,8 @@ static void __exit chardev_exit(void)
 	debugfs_remove_recursive(dbg_dir);
 	misc_deregister(&hello_dev);
 	kfifo_free(&cmd_fifo);
+	frees++;
+	pr_info("chardev: allocs=%u frees=%u\n", allocs, frees);
 }
 
 module_init(chardev_init);
