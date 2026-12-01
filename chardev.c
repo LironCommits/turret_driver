@@ -67,7 +67,10 @@ static ssize_t hello_write(struct file *f, const char __user *buf,
 
 static u32 cur_angle;
 static struct dentry *dbg_dir;
-static DEFINE_KFIFO(cmd_fifo, int, 8);
+static uint queue_size = 16;
+module_param(queue_size, uint, 0444);
+MODULE_PARM_DESC(queue_size, "Max commands in queue (1..1024)");
+static DECLARE_KFIFO_PTR(cmd_fifo, int);
 
 static ssize_t angle_show(struct device *dev, struct device_attribute *attr,
                           char *buf)
@@ -156,21 +159,33 @@ static int __init chardev_init(void)
 {
     int ret;
 
-    ret = misc_register(&hello_dev);
-    if (ret) {
-        pr_err("chardev: misc_register failed: %d\n", ret);
+    if (queue_size < 1 || queue_size > 1024)
+        return -EINVAL;
+
+    ret = kfifo_alloc(&cmd_fifo, queue_size, GFP_KERNEL);
+    if (ret)
         return ret;
-    }
+
+    ret = misc_register(&hello_dev);
+    if (ret)
+        goto err_fifo;
+
     dbg_dir = debugfs_create_dir("turret", NULL);
     debugfs_create_u32("angle", 0444, dbg_dir, &cur_angle);
+
     ret = device_create_file(hello_dev.this_device, &dev_attr_angle);
-    if (ret) {
-        debugfs_remove_recursive(dbg_dir);
-        misc_deregister(&hello_dev);
-        return ret;
-    }
+    if (ret)
+        goto err_misc;
+
     pr_info("chardev: registered /dev/hello\n");
     return 0;
+
+err_misc:
+    debugfs_remove_recursive(dbg_dir);
+    misc_deregister(&hello_dev);
+err_fifo:
+    kfifo_free(&cmd_fifo);
+    return ret;
 }
 
 static void __exit chardev_exit(void)
@@ -178,6 +193,7 @@ static void __exit chardev_exit(void)
     device_remove_file(hello_dev.this_device, &dev_attr_angle);
     debugfs_remove_recursive(dbg_dir);
     misc_deregister(&hello_dev);
+    kfifo_free(&cmd_fifo);
 }
 
 module_init(chardev_init);
