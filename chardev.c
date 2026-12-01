@@ -71,12 +71,54 @@ static uint queue_size = 16;
 module_param(queue_size, uint, 0444);
 MODULE_PARM_DESC(queue_size, "Max commands in queue (1..1024)");
 static DECLARE_KFIFO_PTR(cmd_fifo, int);
+static unsigned int total_written, total_read, rejected;
 
 static ssize_t angle_show(struct device *dev, struct device_attribute *attr,
                           char *buf)
 {
     return sysfs_emit(buf, "%u\n", cur_angle);
 }
+
+static ssize_t total_written_show(struct device *dev,
+                                  struct device_attribute *attr, char *buf)
+{
+    return sysfs_emit(buf, "%u\n", total_written);
+}
+
+static ssize_t total_read_show(struct device *dev,
+                               struct device_attribute *attr, char *buf)
+{
+    return sysfs_emit(buf, "%u\n", total_read);
+}
+
+static ssize_t rejected_show(struct device *dev,
+                             struct device_attribute *attr, char *buf)
+{
+    return sysfs_emit(buf, "%u\n", rejected);
+}
+
+static ssize_t count_show(struct device *dev,
+                          struct device_attribute *attr, char *buf)
+{
+    return sysfs_emit(buf, "%u\n", kfifo_len(&cmd_fifo));
+}
+
+static DEVICE_ATTR_RO(total_written);
+static DEVICE_ATTR_RO(total_read);
+static DEVICE_ATTR_RO(rejected);
+static DEVICE_ATTR_RO(count);
+
+static struct attribute *stats_attrs[] = {
+    &dev_attr_count.attr,
+    &dev_attr_total_written.attr,
+    &dev_attr_total_read.attr,
+    &dev_attr_rejected.attr,
+    NULL,
+};
+
+static const struct attribute_group stats_group = {
+    .attrs = stats_attrs,
+};
 
 static ssize_t angle_store(struct device *dev, struct device_attribute *attr,
                            const char *buf, size_t count)
@@ -124,13 +166,17 @@ static long turret_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
         if (angle < 0 || angle > 180)
             return -EINVAL;
         /* 3. queue it; full -> try again later */
-        if (!kfifo_put(&cmd_fifo, angle))
+        if (!kfifo_put(&cmd_fifo, angle)) {
+            rejected++;
             return -EAGAIN;
+        }
+        total_written++;
         return 0;
     case TURRET_NEXT_ANGLE:
         /* take the next angle; empty queue -> try again later */
         if (!kfifo_get(&cmd_fifo, &angle))
             return -EAGAIN;
+        total_read++;
         cur_angle = angle;
         if (copy_to_user((int __user *)arg, &angle, sizeof(angle)))
             return -EFAULT;
@@ -186,9 +232,15 @@ static int __init chardev_init(void)
     if (ret)
         goto err_misc;
 
+    ret = sysfs_create_group(&hello_dev.this_device->kobj, &stats_group);
+    if (ret)
+        goto err_angle;
+
     pr_info("chardev: registered /dev/hello\n");
     return 0;
 
+err_angle:
+    device_remove_file(hello_dev.this_device, &dev_attr_angle);
 err_misc:
     debugfs_remove_recursive(dbg_dir);
     misc_deregister(&hello_dev);
@@ -199,6 +251,7 @@ err_fifo:
 
 static void __exit chardev_exit(void)
 {
+    sysfs_remove_group(&hello_dev.this_device->kobj, &stats_group);
     device_remove_file(hello_dev.this_device, &dev_attr_angle);
     debugfs_remove_recursive(dbg_dir);
     misc_deregister(&hello_dev);
