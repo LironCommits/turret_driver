@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0
+import errno
 import fcntl
 import os
 import struct
@@ -41,6 +42,23 @@ def main():
     assert next_angle(fd) == 10, "FIFO order"
     fcntl.ioctl(fd, TURRET_CLEAR)
     assert count(fd) == 0, "count after clear"
+    try:
+        queue(fd, 200)
+        raise AssertionError("angle 200 should fail")
+    except OSError as e:
+        assert e.errno == errno.EINVAL, "angle 200 -> EINVAL"
+    try:
+        next_angle(fd)
+        raise AssertionError("empty queue should fail")
+    except OSError as e:
+        assert e.errno == errno.EAGAIN, "empty queue -> EAGAIN"
+    for i in range(4):
+        queue(fd, (i + 1) * 10)
+    try:
+        queue(fd, 50)
+        raise AssertionError("full queue should fail")
+    except OSError as e:
+        assert e.errno == errno.EAGAIN, "full queue -> EAGAIN"
     os.close(fd)
     print("PASS")
 
