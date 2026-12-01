@@ -9,3 +9,4 @@ modules.order
 tctl
 tbad
 ioctl_part.c
+tcount

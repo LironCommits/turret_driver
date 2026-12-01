@@ -99,6 +99,7 @@ static DEVICE_ATTR_RW(angle);
 static long turret_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 {
     int angle;
+    int count;
 
     switch (cmd) {
     case TURRET_SET_ANGLE:
@@ -133,6 +134,14 @@ static long turret_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
         cur_angle = angle;
         if (copy_to_user((int __user *)arg, &angle, sizeof(angle)))
             return -EFAULT;
+        return 0;
+    case TURRET_COUNT:
+        count = kfifo_len(&cmd_fifo);
+        if (copy_to_user((int __user *)arg, &count, sizeof(count)))
+            return -EFAULT;
+        return 0;
+    case TURRET_CLEAR:
+        kfifo_reset(&cmd_fifo);
         return 0;
     default:
         /* unknown command */
