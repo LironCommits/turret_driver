@@ -5,6 +5,7 @@
 #include <linux/miscdevice.h>
 #include <linux/slab.h>
 #include <linux/mutex.h>
+#include <linux/wait.h>
 #include <linux/uaccess.h>
 #include <linux/debugfs.h>
 #include <linux/kfifo.h>
@@ -14,6 +15,7 @@ static const char msg[] = "hello from kernel\n";
 static unsigned int allocs, frees;
 
 static DEFINE_MUTEX(turret_lock);
+static DECLARE_WAIT_QUEUE_HEAD(turret_wq);
 
 struct hello_ctx {
 	char kbuf[64];
@@ -181,15 +183,7 @@ static long turret_ioctl_locked(struct file *f, unsigned int cmd, unsigned long 
 			return -EAGAIN;
 		}
 		atomic_inc(&total_written);
-		return 0;
-	case TURRET_NEXT_ANGLE:
-		/* take the next angle; empty queue -> try again later */
-		if (!kfifo_get(&cmd_fifo, &angle))
-			return -EAGAIN;
-		atomic_inc(&total_read);
-		cur_angle = angle;
-		if (copy_to_user((int __user *)arg, &angle, sizeof(angle)))
-			return -EFAULT;
+		wake_up_interruptible(&turret_wq);
 		return 0;
 	case TURRET_COUNT:
 		count = kfifo_len(&cmd_fifo);
@@ -205,9 +199,35 @@ static long turret_ioctl_locked(struct file *f, unsigned int cmd, unsigned long 
 	}
 }
 
+static long turret_next_angle(struct file *f, unsigned long arg)
+{
+	int angle;
+
+	while (1) {
+		mutex_lock(&turret_lock);
+		if (kfifo_get(&cmd_fifo, &angle))
+			break;      /* got one, keep the lock */
+		mutex_unlock(&turret_lock);
+		if (f->f_flags & O_NONBLOCK)
+			return -EAGAIN;
+		if (wait_event_interruptible(turret_wq, !kfifo_is_empty(&cmd_fifo)))
+			return -ERESTARTSYS;
+	}
+	atomic_inc(&total_read);
+	cur_angle = angle;
+	mutex_unlock(&turret_lock);
+
+	if (copy_to_user((int __user *)arg, &angle, sizeof(angle)))
+		return -EFAULT;
+	return 0;
+}
+
 static long turret_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 {
 	long ret;
+
+	if (cmd == TURRET_NEXT_ANGLE)
+		return turret_next_angle(f, arg);
 
 	mutex_lock(&turret_lock);
 	ret = turret_ioctl_locked(f, cmd, arg);
