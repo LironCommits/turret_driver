@@ -34,7 +34,7 @@ def count(fd):
 
 
 def main():
-    fd = os.open("/dev/hello", os.O_RDWR)
+    fd = os.open("/dev/hello", os.O_RDWR | os.O_NONBLOCK)
     fcntl.ioctl(fd, TURRET_CLEAR)
     for a in (10, 20, 30):
         queue(fd, a)
