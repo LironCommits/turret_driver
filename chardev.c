@@ -80,7 +80,8 @@ module_param(queue_size, uint, 0444);
 MODULE_PARM_DESC(queue_size, "Max commands in queue (1..1024)");
 static DECLARE_KFIFO_PTR(cmd_fifo, int);
 static atomic_t total_written = ATOMIC_INIT(0);
-static unsigned int total_read, rejected;
+static atomic_t total_read = ATOMIC_INIT(0);
+static atomic_t rejected = ATOMIC_INIT(0);
 
 static ssize_t angle_show(struct device *dev, struct device_attribute *attr,
 						  char *buf)
@@ -97,13 +98,13 @@ static ssize_t total_written_show(struct device *dev,
 static ssize_t total_read_show(struct device *dev,
 							   struct device_attribute *attr, char *buf)
 {
-	return sysfs_emit(buf, "%u\n", total_read);
+	return sysfs_emit(buf, "%d\n", atomic_read(&total_read));
 }
 
 static ssize_t rejected_show(struct device *dev,
 							 struct device_attribute *attr, char *buf)
 {
-	return sysfs_emit(buf, "%u\n", rejected);
+	return sysfs_emit(buf, "%d\n", atomic_read(&rejected));
 }
 
 static ssize_t count_show(struct device *dev,
@@ -176,7 +177,7 @@ static long turret_ioctl_locked(struct file *f, unsigned int cmd, unsigned long 
 			return -EINVAL;
 		/* 3. queue it; full -> try again later */
 		if (!kfifo_put(&cmd_fifo, angle)) {
-			rejected++;
+			atomic_inc(&rejected);
 			return -EAGAIN;
 		}
 		atomic_inc(&total_written);
@@ -185,7 +186,7 @@ static long turret_ioctl_locked(struct file *f, unsigned int cmd, unsigned long 
 		/* take the next angle; empty queue -> try again later */
 		if (!kfifo_get(&cmd_fifo, &angle))
 			return -EAGAIN;
-		total_read++;
+		atomic_inc(&total_read);
 		cur_angle = angle;
 		if (copy_to_user((int __user *)arg, &angle, sizeof(angle)))
 			return -EFAULT;
