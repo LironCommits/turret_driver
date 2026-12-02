@@ -7,6 +7,7 @@
 #include <linux/mutex.h>
 #include <linux/wait.h>
 #include <linux/poll.h>
+#include <linux/workqueue.h>
 #include <linux/uaccess.h>
 #include <linux/debugfs.h>
 #include <linux/kfifo.h>
@@ -78,6 +79,32 @@ static ssize_t hello_write(struct file *f, const char __user *buf,
 
 static u32 cur_angle;
 static struct dentry *dbg_dir;
+static uint heartbeat_ms = 2000;
+module_param(heartbeat_ms, uint, 0444);
+MODULE_PARM_DESC(heartbeat_ms, "Heartbeat timeout in ms (100..60000)");
+static int armed;
+
+static void hb_fn(struct work_struct *w)
+{
+	mutex_lock(&turret_lock);
+	armed = 0;
+	mutex_unlock(&turret_lock);
+	pr_warn("turret: heartbeat lost, disarmed\n");
+}
+static DECLARE_DELAYED_WORK(hb_work, hb_fn);
+
+static ssize_t armed_show(struct device *dev, struct device_attribute *attr,
+						  char *buf)
+{
+	int v;
+
+	mutex_lock(&turret_lock);
+	v = armed;
+	mutex_unlock(&turret_lock);
+	return sysfs_emit(buf, "%d\n", v);
+}
+static DEVICE_ATTR_RO(armed);
+
 static uint queue_size = 16;
 module_param(queue_size, uint, 0444);
 MODULE_PARM_DESC(queue_size, "Max commands in queue (1..1024)");
@@ -126,6 +153,7 @@ static struct attribute *stats_attrs[] = {
 	&dev_attr_total_written.attr,
 	&dev_attr_total_read.attr,
 	&dev_attr_rejected.attr,
+	&dev_attr_armed.attr,
 	NULL,
 };
 
@@ -190,6 +218,10 @@ static long turret_ioctl_locked(struct file *f, unsigned int cmd, unsigned long 
 		count = kfifo_len(&cmd_fifo);
 		if (copy_to_user((int __user *)arg, &count, sizeof(count)))
 			return -EFAULT;
+		return 0;
+	case TURRET_HEARTBEAT:
+		armed = 1;
+		mod_delayed_work(system_wq, &hb_work, msecs_to_jiffies(heartbeat_ms));
 		return 0;
 	case TURRET_CLEAR:
 		kfifo_reset(&cmd_fifo);
@@ -266,6 +298,8 @@ static int __init chardev_init(void)
 {
 	int ret;
 
+	if (heartbeat_ms < 100 || heartbeat_ms > 60000)
+		return -EINVAL;
 	if (queue_size < 1 || queue_size > 1024)
 		return -EINVAL;
 
@@ -304,6 +338,7 @@ err_fifo:
 
 static void __exit chardev_exit(void)
 {
+	cancel_delayed_work_sync(&hb_work);
 	sysfs_remove_group(&hello_dev.this_device->kobj, &stats_group);
 	device_remove_file(hello_dev.this_device, &dev_attr_angle);
 	debugfs_remove_recursive(dbg_dir);
