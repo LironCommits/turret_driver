@@ -6,6 +6,7 @@
 #include <linux/slab.h>
 #include <linux/mutex.h>
 #include <linux/wait.h>
+#include <linux/poll.h>
 #include <linux/uaccess.h>
 #include <linux/debugfs.h>
 #include <linux/kfifo.h>
@@ -235,11 +236,22 @@ static long turret_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 	return ret;
 }
 
+static __poll_t turret_poll(struct file *f, poll_table *wait)
+{
+	__poll_t mask = 0;
+
+	poll_wait(f, &turret_wq, wait);
+	if (!kfifo_is_empty(&cmd_fifo))
+		mask |= EPOLLIN | EPOLLRDNORM;
+	return mask;
+}
+
 static const struct file_operations hello_fops = {
 	.owner   = THIS_MODULE,
 	.open    = hello_open,
 	.release = hello_release,
 	.unlocked_ioctl = turret_ioctl,
+	.poll = turret_poll,
 	.read    = hello_read,
 	.write   = hello_write,
 };
